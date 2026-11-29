@@ -2028,13 +2028,13 @@ mod tests {
                             let shifts: &[f32] = if right { &[MID_SHIFT] } else { &[0.0, MID_SHIFT] };
                             for &shift in shifts {
                             let (cx, cy, unit) = w.crab_spot_at(mode, shift);
-                            let (x0, y0, c) = clawd::origin(s, cx, cy, unit);
+                            let grid = clawd::origin(s, cx, cy, unit);
                             checked += 1;
                             for &(x, y, cw, ch, col) in cells {
                                 if col.3 < 10 {
                                     continue;
                                 }
-                                let r = [x0 + x as f32 * c, y0 + y as f32 * c, x0 + (x + cw) as f32 * c, y0 + (y + ch) as f32 * c];
+                                let r = clawd::cell_rect(s, grid, x, y, cw, ch);
                                 let at = || format!("{name}, {mode:?}, {mood:?}, {anim:?}, a {}%: {r:?} ({x}, {y})", s * 100.0);
                                 assert!(r[0] >= MARGIN - 0.01 && r[1] >= MARGIN - 0.01 && r[2] <= l.w - MARGIN + 0.01 && r[3] <= l.h - MARGIN + 0.01, "sai do cartão ({})", at());
                                 for &(gx, gy) in &rings {
