@@ -2338,6 +2338,10 @@ pub fn jump_pose(crouch: bool, xmas: bool) -> Pose {
     }
 }
 
+/// A escala de tela em que o desenho do Clawd e o lugar dele em cada cartão foram acertados (a
+/// do notebook): nela, cada quadradinho cai em pixels inteiros (2 pixels no pequeno e no médio).
+pub const REFERENCE_SCALE: f32 = 1.25;
+
 /// O tamanho de um quadradinho, em pixels, num lugar de `unit` pontos na escala `s`: 2/3 do
 /// quadradinho antigo (que era `unit` em pixels inteiros), também em pixels inteiros.
 pub fn cell_px(s: f32, unit: f32) -> f32 {
@@ -2345,12 +2349,31 @@ pub fn cell_px(s: f32, unit: f32) -> f32 {
     (old * CELL).round().max(1.0)
 }
 
+/// O tamanho de um quadradinho, em pontos, num lugar de `unit` pontos: o que ele tem na escala
+/// de referência, igual em todas as telas. Assim o Clawd ocupa no cartão a mesma parte em
+/// qualquer monitor (antes, com o quadradinho em pixels inteiros em cada escala, a 100% ele
+/// caía de 2 para 1 pixel e ficava com pouco mais da metade do tamanho, e a 150% crescia e
+/// passava do lugar dele).
+pub fn cell_pt(unit: f32) -> f32 {
+    cell_px(REFERENCE_SCALE, unit) / REFERENCE_SCALE
+}
+
 /// O canto de cima da grade, em pontos (em pixels inteiros), e o tamanho de um quadradinho, com
 /// o centro da grade em (cx, cy).
 pub fn origin(s: f32, cx: f32, cy: f32, unit: f32) -> (f32, f32, f32) {
-    let c = cell_px(s, unit) / s;
+    let c = cell_pt(unit);
     let snap = |v: f32| (v * s).round() / s;
     (snap(cx - COLS / 2.0 * c), snap(cy - ROWS / 2.0 * c), c)
+}
+
+/// O retângulo de `cw` × `ch` quadradinhos a partir do quadradinho (x, y), em pontos, com as
+/// bordas em pixels inteiros na escala `s` (a grade começa em (x0, y0), com quadradinhos de `u`
+/// pontos). Onde o quadradinho não dá um número inteiro de pixels (1,6 a 100%), as bordas
+/// arredondadas fazem uns quadradinhos de 2 pixels e outros de 1, e o desenho continua nítido,
+/// sem pixels meio apagados.
+pub fn cell_rect(s: f32, (x0, y0, u): (f32, f32, f32), x: i32, y: i32, cw: i32, ch: i32) -> [f32; 4] {
+    let snap = |v: f32| (v * s).round() / s;
+    [snap(x0 + x as f32 * u), snap(y0 + y as f32 * u), snap(x0 + (x + cw) as f32 * u), snap(y0 + (y + ch) as f32 * u)]
 }
 
 /// Desenha o Clawd com o centro da grade em (cx, cy), num lugar de `unit` pontos. Devolve a
@@ -2358,12 +2381,12 @@ pub fn origin(s: f32, cx: f32, cy: f32, unit: f32) -> (f32, f32, f32) {
 /// ligada nos widgets (é um personagem, não um enfeite do cartão).
 pub fn draw(c: &mut Canvas, cx: f32, cy: f32, unit: f32, pose: &Pose) -> f32 {
     c.own_colors(|c| {
-        let (x0, y0, u) = origin(c.s, cx, cy, unit);
+        let grid = origin(c.s, cx, cy, unit);
         for (x, y, cw, ch, col) in cells(pose) {
-            let (ax, ay) = (x0 + x as f32 * u, y0 + y as f32 * u);
-            c.fill_round_rect(ax, ay, ax + cw as f32 * u, ay + ch as f32 * u, 0.0, col);
+            let [ax, ay, bx, by] = cell_rect(c.s, grid, x, y, cw, ch);
+            c.fill_round_rect(ax, ay, bx, by, 0.0, col);
         }
-        COLS * u
+        COLS * grid.2
     })
 }
 
@@ -3401,6 +3424,35 @@ mod tests {
         let (x0, y0, c) = origin(1.25, 77.0, 129.0, 2.0);
         assert!(((x0 * 1.25).round() - x0 * 1.25).abs() < 1e-3 && ((y0 * 1.25).round() - y0 * 1.25).abs() < 1e-3);
         assert!((c * 1.25 - 2.0).abs() < 1e-4);
+    }
+
+    /// O Clawd ocupa a mesma parte do cartão em qualquer monitor: o tamanho dele em pontos é o
+    /// mesmo em toda escala (a 100%, o monitor externo, antes ficava com pouco mais da metade).
+    /// Onde o quadradinho não dá pixels inteiros, as bordas caem em pixels inteiros e a grade
+    /// inteira tem o tamanho certo, com cada quadradinho de 1 ou 2 pixels.
+    #[test]
+    fn the_crab_keeps_its_size_on_every_screen() {
+        for unit in [2.0f32, 2.4, 3.0] {
+            let reference = cell_pt(unit) * COLS;
+            for s in [1.0f32, 1.25, 1.5, 1.75, 2.0, 2.5] {
+                let grid = origin(s, 77.0, 129.0, unit);
+                let [x0, y0, x1, y1] = cell_rect(s, grid, 0, 0, COLS as i32, ROWS as i32);
+                // a grade inteira: do tamanho da de referência, a menos de um pixel
+                assert!(((x1 - x0) - reference).abs() <= 1.0 / s + 1e-3, "{unit} a {s}: {} em vez de {reference}", x1 - x0);
+                assert!(((y1 - y0) - cell_pt(unit) * ROWS).abs() <= 1.0 / s + 1e-3);
+                // cada quadradinho: bordas em pixels inteiros, com pelo menos 1 pixel
+                for x in 0..COLS as i32 {
+                    let [a, _, b, _] = cell_rect(s, grid, x, 0, 1, 1);
+                    let (a, b) = (a * s, b * s);
+                    assert!((a - a.round()).abs() < 1e-3 && (b - b.round()).abs() < 1e-3, "{unit} a {s}: borda fora do pixel");
+                    assert!(b - a >= 1.0 - 1e-3, "{unit} a {s}: quadradinho sumiu");
+                }
+            }
+        }
+        // a 100%, no pequeno, 43 pixels de largura (antes, 27): os mesmos 43 pontos do notebook
+        let grid = origin(1.0, 77.0, 129.0, 2.0);
+        let [x0, _, x1, _] = cell_rect(1.0, grid, 0, 0, COLS as i32, ROWS as i32);
+        assert!((x1 - x0 - 43.0).abs() <= 1.0, "{}", x1 - x0);
     }
 
     #[test]
