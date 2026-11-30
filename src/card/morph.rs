@@ -211,6 +211,7 @@ fn key(op: &Op, card_w: f32, card_h: f32) -> Option<Key> {
         Op::Crescent { fill, .. } => shape(9, fill_colors(fill)),
         Op::Radial { stops, .. } => shape(10, stop_colors(stops)),
         Op::Path { fill, width, closed, .. } => Some(Key::Shape(11, fill_colors(fill), width.is_some() as u8 * 2 + *closed as u8)),
+        Op::Shape { parts, fill } => Some(Key::Shape(15, fill_colors(fill), parts.len().min(255) as u8)),
         Op::Arc { color, .. } => shape(12, colors(*color, *color)),
         Op::HLine { color, .. } => shape(13, colors(*color, *color)),
         Op::VLine { color, .. } => shape(14, colors(*color, *color)),
@@ -224,6 +225,7 @@ fn key(op: &Op, card_w: f32, card_h: f32) -> Option<Key> {
 fn compatible(a: &Op, b: &Op) -> bool {
     match (a, b) {
         (Op::Path { pts: pa, .. }, Op::Path { pts: pb, .. }) => pa.len() == pb.len(),
+        (Op::Shape { parts: pa, .. }, Op::Shape { parts: pb, .. }) => pa.len() == pb.len() && pa.iter().zip(pb).all(|(part_a, part_b)| part_a.len() == part_b.len()),
         (Op::GradV { stops: sa, .. }, Op::GradV { stops: sb, .. }) | (Op::GradH { stops: sa, .. }, Op::GradH { stops: sb, .. }) => sa.len() == sb.len(),
         (Op::Radial { stops: sa, .. }, Op::Radial { stops: sb, .. }) => sa.len() == sb.len(),
         _ => std::mem::discriminant(a) == std::mem::discriminant(b),
@@ -366,6 +368,10 @@ fn lerp(a: &Op, b: &Op, t: f32) -> Op {
             },
             closed: *closed,
         },
+        (Op::Shape { parts, fill }, Op::Shape { parts: bp, fill: bf }) => Op::Shape {
+            parts: parts.iter().zip(bp).map(|(part_a, part_b)| part_a.iter().zip(part_b).map(|(from, to)| (m(from.0, to.0), m(from.1, to.1))).collect()).collect(),
+            fill: lerp_fill(*fill, *bf, t),
+        },
         (&Op::Arc { cx, cy, r, start, end, color, width }, &Op::Arc { cx: bx, cy: by, r: br, start: bs, end: be, color: bc, width: bw }) => {
             Op::Arc { cx: m(cx, bx), cy: m(cy, by), r: m(r, br), start: m(start, bs), end: m(end, be), color: color.mix(bc, t), width: m(width, bw) }
         }
@@ -404,7 +410,7 @@ fn faded(op: &Op, factor: f32) -> Op {
     let fade_stops = |stops: &[(f32, Rgba)]| stops.iter().map(|&(position, color)| (position, fade(color))).collect::<Vec<_>>();
     let mut op = op.clone();
     match &mut op {
-        Op::RRect { fill, .. } | Op::Circle { fill, .. } | Op::Crescent { fill, .. } | Op::Path { fill, .. } => *fill = fade_fill(*fill),
+        Op::RRect { fill, .. } | Op::Circle { fill, .. } | Op::Crescent { fill, .. } | Op::Path { fill, .. } | Op::Shape { fill, .. } => *fill = fade_fill(*fill),
         Op::StrokeRRect { color, .. }
         | Op::Glow { color, .. }
         | Op::StrokeCircle { color, .. }

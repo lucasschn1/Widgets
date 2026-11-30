@@ -284,6 +284,79 @@ fn compose(wall: &Image, bd: &Backdrop, items: &[Item], labels: &[Label]) -> Ima
     c.finish()
 }
 
+/// Prévia dos três tamanhos de cada widget em %TEMP%\widgets-previa (para conferir um ajuste de
+/// desenho sem mexer nas imagens do README):
+///
+///   cargo test --release testes::readme_images::previa -- --ignored --exact
+#[test]
+#[ignore]
+fn previa() {
+    unsafe {
+        let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED);
+    }
+    let dir = std::env::temp_dir().join("widgets-previa");
+    std::fs::create_dir_all(&dir).unwrap();
+    for key in ["bateria", "sistema", "tempo", "midia", "github", "pomodoro", "claude"] {
+        save(&trio(key), &dir.join(format!("{key}.png")));
+    }
+    // os ícones dos aparelhos: grandes (para ver o desenho) e nos tamanhos em que aparecem
+    use crate::widgets::vector::{glyph, Glyph};
+    let mut c = Canvas::new(1000, 330, 1.0);
+    c.fill_round_rect(0.0, 0.0, 1000.0, 330.0, 0.0, Rgba::rgb(40, 38, 58));
+    for (i, g) in Glyph::ALL.into_iter().enumerate() {
+        let x = 60.0 + i as f32 * 108.0;
+        glyph(&mut c, g, x, 70.0, 96.0, FG);
+        for (k, size) in [13.0f32, 17.0, 19.0].into_iter().enumerate() {
+            glyph(&mut c, g, x - 30.0 + k as f32 * 30.0, 180.0, size * S, FG);
+        }
+        glyph(&mut c, g, x, 260.0, 17.0 * S * 2.0, FG);
+    }
+    save(&c.finish(), &dir.join("icones.png"));
+    // num papel de parede de verdade, com o vidro de quem roda (PREVIA_FUNDO: a imagem;
+    // PREVIA_CLARO=1: o vidro claro; PREVIA_DESFOQUE e PREVIA_ESCURECIMENTO: as opções)
+    if let Ok(path) = std::env::var("PREVIA_FUNDO") {
+        let picture = gfx::load_image(std::path::Path::new(&path)).expect("PREVIA_FUNDO: a imagem");
+        let light = std::env::var("PREVIA_CLARO").is_ok_and(|v| v == "1");
+        let number = |name: &str, default: f64| std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(default);
+        let (blur, tint) = (number("PREVIA_DESFOQUE", BLUR), number("PREVIA_ESCURECIMENTO", GLASS_TINT));
+        for key in ["bateria", "sistema", "claude"] {
+            save(&trio_over(key, &picture, light, blur, tint), &dir.join(format!("{key}-fundo.png")));
+        }
+    }
+}
+
+/// Como `trio`, sobre o canto de cima à direita de uma foto (esticada para 1920 × 1080, como numa
+/// tela de notebook), com o vidro escuro ou claro e o desfoque e o escurecimento escolhidos.
+fn trio_over(key: &str, picture: &Image, light: bool, blur: f64, tint: f64) -> Image {
+    let gap = (WIDGET_GAP * S).round() as i32 + 8;
+    let [(g, gr), (m, mr), (p, pr)] = [Mode::G, Mode::M, Mode::P].map(|mode| {
+        let (kind, cfg) = readme_sample(key, mode);
+        let l = Layout::of(mode);
+        let mut c = Canvas::new((l.w * S).round() as u32, (l.h * S).round() as u32, S);
+        c.light = light;
+        kind.draw(&mut c, mode, &Env { cfg: &cfg, key: kind.key() });
+        kind.overlay(&mut c, mode, 0.0, 0.0);
+        (c.finish(), l.radius * S)
+    });
+    let margin = 48;
+    let x2 = margin + g.w as i32 + gap;
+    let (gh, mh, ph, mw) = (g.h as i32, m.h as i32, p.h as i32, m.w as i32);
+    let (w, h) = ((x2 + mw + margin) as u32, (margin + gh.max(mh + gap + ph) + margin) as u32);
+    let screen = gfx::resize(picture, 1920, 1080);
+    let mut c = Canvas::new(w, h, 1.0);
+    c.image(&screen, -(1920.0 - w as f32), -60.0);
+    let wall = c.finish();
+    let bd = Backdrop::from_picture(&wall, blur, S);
+    let look = crate::card::backdrop::GlassLook { light };
+    let mut c = Canvas::new(w, h, 1.0);
+    c.image(&wall, 0.0, 0.0);
+    for (img, radius, x, y) in [(g, gr, margin, margin), (m, mr, x2, margin), (p, pr, x2, margin + mh + gap)] {
+        let glass = bd.glass(&img, radius, x, y, tint, look);
+        c.image(&glass, x as f32, y as f32);
+    }
+    c.finish()
+}
+
 fn save(img: &Image, path: &PathBuf) {
     gfx::save_png(img, path).unwrap();
     println!("{}", path.display());

@@ -320,13 +320,14 @@ impl Backdrop {
     pub fn glass_base(&self, w: u32, h: u32, x: i32, y: i32, tint: f64, look: GlassLook) -> Image {
         let (w, h) = (w.max(1), h.max(1));
         let (bx, by, bw, bh) = self.bbox(x, y, w, h);
+        let (fx, fy) = (bw / w as f32, bh / h as f32);
         // contraste automático: quanto mais claro o fundo, mais o vidro escurece (no vidro claro,
-        // quanto mais escuro, mais clareia)
-        let light = self.lightness(bx, by, bw, bh);
-        let amount = look.amount(tint, light);
+        // quanto mais escuro, mais clareia), por igual no cartão todo; e um pouco mais só nos
+        // pedaços em que o texto ficaria ilegível (`TintMap`)
+        let whole = look.amount(tint, self.lightness(bx, by, bw, bh));
+        let map = TintMap::new(w, h, self.scale_for(x, y), |x0, y0, x1, y1| look.legible_from(whole, self.lightness(bx + x0 * fx, by + y0 * fy, (x1 - x0) * fx, (y1 - y0) * fy)));
         let tint_rgb = look.tint_rgb();
         let src = &self.image;
-        let (fx, fy) = (bw / w as f32, bh / h as f32);
         // para cada coluna: os dois pixels vizinhos na imagem desfocada e o peso entre eles
         let cols: Vec<Column> = (0..w)
             .map(|ox| {
@@ -346,7 +347,8 @@ impl Backdrop {
             let r0 = &src.px[y0 as usize * stride..][..stride];
             let r1 = &src.px[y1 as usize * stride..][..stride];
             let py = y + oy as i32;
-            for (ox, (&Column { left, right, weight: tx }, out_px)) in cols.iter().zip(row.chunks_exact_mut(4)).enumerate() {
+            let amounts = map.row(w, oy as u32);
+            for (ox, ((&Column { left, right, weight: tx }, out_px), &amount)) in cols.iter().zip(row.chunks_exact_mut(4)).zip(&amounts).enumerate() {
                 let grain_shift = (noise(x + ox as i32, py) - 0.5) * 2.0 * GRAIN;
                 for channel in 0..3 {
                     let (p00, p10, p01, p11) = (r0[left + channel] as f32, r0[right + channel] as f32, r1[left + channel] as f32, r1[right + channel] as f32);
@@ -368,10 +370,13 @@ impl Backdrop {
     pub fn glass_base_steps(&self, w: u32, h: u32, x: i32, y: i32, tint: f64) -> Image {
         let (bx, by, bw, bh) = self.bbox(x, y, w, h);
         let mut base = self.image.sample(bx, by, bw, bh, w, h);
-        let light = self.lightness(bx, by, bw, bh);
-        let amount = GlassLook::default().amount(tint, light);
+        let (fx, fy) = (bw / w as f32, bh / h as f32);
+        let look = GlassLook::default();
+        let whole = look.amount(tint, self.lightness(bx, by, bw, bh));
+        let map = TintMap::new(w, h, self.scale_for(x, y), |x0, y0, x1, y1| look.legible_from(whole, self.lightness(bx + x0 * fx, by + y0 * fy, (x1 - x0) * fx, (y1 - y0) * fy)));
         let tint_rgb = [TINT.0 as f32, TINT.1 as f32, TINT.2 as f32];
-        for pixel in base.px.chunks_exact_mut(3) {
+        for (i, pixel) in base.px.chunks_exact_mut(3).enumerate() {
+            let amount = map.at(i as u32 % w, i as u32 / w);
             for (channel, tint) in pixel.iter_mut().zip(tint_rgb) {
                 *channel = (*channel as f32 + (tint - *channel as f32) * amount).round() as u8;
             }
@@ -379,6 +384,81 @@ impl Backdrop {
         grain(&mut base, x, y);
         base.to_image()
     }
+}
+
+/// De quanto em quanto (em pontos) o vidro mede o fundo para escolher quanto escurecer: o bastante
+/// para seguir as manchas claras e escuras do papel de parede, sem formar manchas no vidro.
+const TINT_CELL: f32 = 24.0;
+
+/// Quanto o vidro escurece (ou clareia) em cada pedaço dele.
+///
+/// Antes era um número só para o cartão inteiro, pela claridade média do fundo: num papel de
+/// parede com partes claras e escuras (nuvens e céu, uma foto), o texto sobre a parte que fugia da
+/// média perdia contraste. Agora o fundo também é medido numa grade de pontos (a cada
+/// `TINT_CELL`): cada ponto fica com o número do cartão inteiro e só sobe onde o texto ficaria
+/// ilegível sobre o fundo em volta dele (até uma célula para cada lado); entre os pontos, o valor
+/// muda aos poucos. Nunca desce: deixar mais transparente onde o fundo ajudava fazia o vidro
+/// parecer manchado (limpo num canto, leitoso no outro), e não uma peça só.
+struct TintMap {
+    /// os pontos da grade, linha a linha
+    values: Vec<f32>,
+    cols: usize,
+    rows: usize,
+    /// a distância entre os pontos, em pixels
+    step_x: f32,
+    step_y: f32,
+}
+
+impl TintMap {
+    /// A grade de um vidro de w × h pixels na escala `s`; `amount_of(x0, y0, x1, y1)` diz quanto
+    /// escurecer sobre o fundo desse retângulo (em pixels do vidro).
+    fn new(w: u32, h: u32, s: f32, amount_of: impl Fn(f32, f32, f32, f32) -> f32) -> TintMap {
+        let (wf, hf) = (w as f32, h as f32);
+        let cell = (TINT_CELL * s).max(1.0);
+        let cols = (wf / cell).ceil().max(1.0) as usize + 1;
+        let rows = (hf / cell).ceil().max(1.0) as usize + 1;
+        let (step_x, step_y) = (wf / (cols - 1) as f32, hf / (rows - 1) as f32);
+        let mut values = Vec::with_capacity(cols * rows);
+        for row in 0..rows {
+            let cy = row as f32 * step_y;
+            for col in 0..cols {
+                let cx = col as f32 * step_x;
+                values.push(amount_of((cx - step_x).max(0.0), (cy - step_y).max(0.0), (cx + step_x).min(wf), (cy + step_y).min(hf)));
+            }
+        }
+        TintMap { values, cols, rows, step_x, step_y }
+    }
+
+    /// Quanto escurecer no pixel (x, y): o meio do caminho entre os quatro pontos em volta.
+    fn at(&self, x: u32, y: u32) -> f32 {
+        let gx = ((x as f32 + 0.5) / self.step_x).clamp(0.0, (self.cols - 1) as f32);
+        let gy = ((y as f32 + 0.5) / self.step_y).clamp(0.0, (self.rows - 1) as f32);
+        let (c0, r0) = (gx.floor() as usize, gy.floor() as usize);
+        let (c1, r1) = ((c0 + 1).min(self.cols - 1), (r0 + 1).min(self.rows - 1));
+        let (tx, ty) = (gx - c0 as f32, gy - r0 as f32);
+        let value = |col: usize, row: usize| self.values[row * self.cols + col];
+        let top = value(c0, r0) + (value(c1, r0) - value(c0, r0)) * tx;
+        let bottom = value(c0, r1) + (value(c1, r1) - value(c0, r1)) * tx;
+        top + (bottom - top) * ty
+    }
+
+    /// Os valores de uma linha inteira de pixels (`w` de largura).
+    fn row(&self, w: u32, y: u32) -> Vec<f32> {
+        (0..w).map(|x| self.at(x, y)).collect()
+    }
+}
+
+/// A claridade média (0 a 1) de um retângulo de uma imagem em tons de cinza de largura `w`
+/// (em pixels, arredondado para dentro dela e com pelo menos um pixel).
+fn mean_gray(gray: &[u8], w: u32, x0: f32, y0: f32, x1: f32, y1: f32) -> f32 {
+    let h = (gray.len() as u32 / w.max(1)).max(1);
+    let (px0, py0) = ((x0.round().max(0.0) as u32).min(w - 1), (y0.round().max(0.0) as u32).min(h - 1));
+    let (px1, py1) = ((x1.round() as u32).min(w).max(px0 + 1), (y1.round() as u32).min(h).max(py0 + 1));
+    let mut sum = 0u64;
+    for y in py0..py1 {
+        sum += gray[(y * w + px0) as usize..(y * w + px1) as usize].iter().map(|&level| level as u64).sum::<u64>();
+    }
+    sum as f32 / ((px1 - px0) * (py1 - py0)) as f32 / 255.0
 }
 
 /// Uma coluna do fundo do vidro: os dois pixels vizinhos na imagem desfocada (o índice do byte
@@ -460,6 +540,19 @@ impl GlassLook {
     pub fn amount(self, tint: f64, light: f32) -> f32 {
         let tint = tint * LIQUID_TINT;
         if self.light { light_tint_amount(tint, light) } else { tint_amount(tint, light) }
+    }
+
+    /// Partindo do escurecimento do cartão inteiro (`base`), o mínimo para o texto secundário ficar
+    /// legível sobre um pedaço de fundo de claridade `light`: o mesmo `base` onde ele já basta (quase
+    /// sempre), um pouco mais só onde não basta. Nunca menos: o vidro não fica mais transparente
+    /// num pedaço que no resto.
+    pub fn legible_from(self, base: f32, light: f32) -> f32 {
+        let contrast_at = |amount: f32| if self.light { light_muted_contrast(light, amount) } else { muted_contrast(light, amount) };
+        let mut amount = base;
+        while amount < MAX_TINT && contrast_at(amount) < MIN_TEXT_CONTRAST {
+            amount = (amount + TINT_STEP).min(MAX_TINT);
+        }
+        amount
     }
 
     /// O que fica por baixo do conteúdo, por cima do fundo: o reflexo branco no topo (sumindo até
@@ -693,10 +786,11 @@ impl Backdrop {
         blur(&mut piece.px, cw, ch, 3, sigma);
         let mut base = piece.sample(bx - ox, by - oy, bw, bh, w, h);
         let gray = base.gray();
-        let light = gray.iter().map(|&level| level as u64).sum::<u64>() as f32 / gray.len().max(1) as f32 / 255.0;
-        let amount = look.amount(tint, light);
+        let whole = look.amount(tint, mean_gray(&gray, w, 0.0, 0.0, w as f32, h as f32));
+        let map = TintMap::new(w, h, s, |x0, y0, x1, y1| look.legible_from(whole, mean_gray(&gray, w, x0, y0, x1, y1)));
         let tint_rgb = look.tint_rgb();
-        for pixel in base.px.chunks_exact_mut(3) {
+        for (i, pixel) in base.px.chunks_exact_mut(3).enumerate() {
+            let amount = map.at(i as u32 % w, i as u32 / w);
             for (channel, tint_channel) in pixel.iter_mut().zip(tint_rgb) {
                 *channel = (*channel as f32 + (tint_channel - *channel as f32) * amount).round() as u8;
             }
@@ -754,6 +848,95 @@ mod tests {
             let light = step as f32 / 100.0;
             assert!(muted_contrast(light, glass.amount(TINT_AMOUNT, light)) >= MIN_TEXT_CONTRAST);
         }
+    }
+
+    /// O vidro escurece (ou clareia) cada pedaço pelo fundo dali, e não pela média do cartão:
+    /// sobre um papel de parede que vai do preto ao branco, o texto secundário fica legível de
+    /// ponta a ponta do cartão, nos dois vidros e com o vidro no mínimo das configurações. Com um
+    /// número só para o cartão inteiro (o jeito de antes), uma das pontas ficava abaixo de 4,5:1 (no
+    /// vidro no mínimo).
+    #[test]
+    fn the_glass_adapts_to_each_part_of_the_wallpaper() {
+        unsafe {
+            let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED);
+        }
+        let (w, h) = (900u32, 300u32);
+        let mut picture = Image::new(w, h);
+        for (i, p) in picture.px.chunks_exact_mut(4).enumerate() {
+            let level = ((i as u32 % w) * 255 / (w - 1)) as u8;
+            p.copy_from_slice(&[level, level, level, 255]);
+        }
+        let s = 1.25;
+        let bd = Backdrop::from_picture(&picture, 8.0, s);
+        // o grande, por cima de quase todo o degradê
+        let (cw, ch, x, y) = (((2.0 * 154.0 + 12.0) * s) as u32, 200u32, 40, 40);
+        for look in ALL_LOOKS {
+            let text = if look.light { crate::gfx::lighttheme::light_variant(MUTED) } else { MUTED };
+            let mut before_failed = false;
+            for tint in [0.15, TINT_AMOUNT] {
+                let base = bd.glass_base(cw, ch, x, y, tint, look);
+                // o pior contraste do texto secundário sobre o vidro, longe da beirada
+                let worst_on = |img: &Image| {
+                    let mut worst = f32::MAX;
+                    for py in (20..img.h - 20).step_by(9) {
+                        for px in (20..img.w - 20).step_by(9) {
+                            let i = ((py * img.w + px) * 4) as usize;
+                            let glass = Rgba::rgb(img.px[i + 2], img.px[i + 1], img.px[i]);
+                            worst = worst.min(contrast(text.over(glass), glass));
+                        }
+                    }
+                    worst
+                };
+                let worst = worst_on(&base);
+                // (o granulado mexe uns 2 tons para cada lado: um pouco de folga)
+                assert!(worst >= MIN_TEXT_CONTRAST - 0.25, "{look:?}, {tint}: contraste {worst:.2}");
+                // o de antes: um número só, pela média do cartão
+                let (bx, by, bw, bh) = bd.bbox(x, y, cw, ch);
+                let single = TintMap { values: vec![look.amount(tint, bd.lightness(bx, by, bw, bh))], cols: 1, rows: 1, step_x: cw as f32, step_y: ch as f32 };
+                let mut before = bd.image.sample(bx, by, bw, bh, cw, ch);
+                let tint_rgb = look.tint_rgb();
+                for (i, pixel) in before.px.chunks_exact_mut(3).enumerate() {
+                    let amount = single.at(i as u32 % cw, i as u32 / cw);
+                    for (channel, target) in pixel.iter_mut().zip(tint_rgb) {
+                        *channel = (*channel as f32 + (target - *channel as f32) * amount).round() as u8;
+                    }
+                }
+                before_failed |= worst_on(&before.to_image()) < MIN_TEXT_CONTRAST - 0.5;
+            }
+            assert!(before_failed, "{look:?}: o teste não mostra a diferença");
+        }
+    }
+
+    /// O vidro continua uma peça só: o escurecimento de cada pedaço é o do cartão inteiro onde o
+    /// texto já fica legível, e só sobe (nunca desce) onde não ficaria.
+    #[test]
+    fn the_glass_only_adds_tint_where_text_needs_it() {
+        for look in ALL_LOOKS {
+            for tint in [0.15, TINT_AMOUNT] {
+                for step in 0..=20 {
+                    let whole_light = step as f32 / 20.0;
+                    let whole = look.amount(tint, whole_light);
+                    // sobre o mesmo fundo do cartão, nada muda
+                    assert_eq!(look.legible_from(whole, whole_light), whole, "{look:?} {tint} {whole_light}");
+                    for local_step in 0..=20 {
+                        let light = local_step as f32 / 20.0;
+                        let amount = look.legible_from(whole, light);
+                        assert!(amount >= whole, "{look:?}: ficou mais transparente num pedaço");
+                        let contrast = if look.light { light_muted_contrast(light, amount) } else { muted_contrast(light, amount) };
+                        assert!(contrast >= MIN_TEXT_CONTRAST || amount == MAX_TINT, "{look:?} {tint}: {contrast:.2} em {light}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// Entre os pontos da grade, o escurecimento muda aos poucos (sem degraus que apareçam).
+    #[test]
+    fn the_tint_map_blends_between_its_points() {
+        let map = TintMap::new(200, 100, 1.0, |x0, _, x1, _| (x0 + x1) / 400.0);
+        let row = map.row(200, 50);
+        assert!(row.windows(2).all(|pair| pair[1] >= pair[0] && pair[1] - pair[0] < 0.02), "degrau");
+        assert!(row[0] < 0.1 && row[199] > 0.8, "{} a {}", row[0], row[199]);
     }
 
     /// A lente da beirada: perto da borda, o fundo vem de mais para dentro (e o vermelho e o azul

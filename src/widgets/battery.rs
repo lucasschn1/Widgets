@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 
 use super::island_ui::{self as iu, SOFT};
-use super::{alert_hash, Ctx, Env, Hot, HoverStyle, IslandForm, IslandItem, Kind, Layout, MenuItem, Mode, Rect4, Status, SMALL, WIDE};
+use super::{alert_hash, Ctx, Env, Hot, HoverStyle, IslandForm, IslandItem, Kind, Layout, MenuItem, Mode, Rect4, Status, LARGE_H, MEDIUM_H, SMALL, WIDE};
 use crate::platform::battery::{self, DevKind, Device, Power};
 use super::odometer::draw_rolling;
 use super::vector;
@@ -46,12 +46,6 @@ const SUB: Rgba = Rgba(255, 255, 255, 163);
 const LEGEND: Rgba = Rgba(255, 255, 255, 153);
 const ICON: Rgba = Rgba(255, 255, 255, 209);
 const MINI_ICON: Rgba = Rgba(255, 255, 255, 219);
-/// o quadradinho de vidro dos ícones da lista (6%, contorno de 4%) e o painel do gráfico (3,5%,
-/// contorno de 5%)
-const TILE: Rgba = Rgba(255, 255, 255, 15);
-const TILE_LINE: Rgba = Rgba(255, 255, 255, 10);
-const PANEL: Rgba = Rgba(255, 255, 255, 9);
-const PANEL_LINE: Rgba = Rgba(255, 255, 255, 13);
 /// a linha embaixo do anel: na bateria, na tomada e com a bateria baixa
 const STATUS: Rgba = Rgba(255, 255, 255, 184);
 const CHARGE_TEXT: Rgba = Rgba::rgb(125, 219, 160);
@@ -121,10 +115,13 @@ impl Ring {
     }
 }
 
-const RING_M: Ring = Ring { cx: 66.0, cy: 58.0, r: 40.0, w: 8.0 };
-/// grande: onde começa a lista dos aparelhos, embaixo do painel do gráfico
-const G_ROWS_Y: f32 = 314.0;
-const RING_G: Ring = Ring { cx: 80.0, cy: 126.0, r: 52.0, w: 10.0 };
+/// o anel do médio: o alto dele na margem de cima (16 + 40 + 4)
+const RING_M: Ring = Ring { cx: 66.0, cy: 60.0, r: 40.0, w: 8.0 };
+/// grande: onde começa a lista dos aparelhos, embaixo do gráfico (as quatro linhas terminam na
+/// margem de baixo)
+const G_ROWS_Y: f32 = LARGE_H - INSET - 3.0 * G_ROW_GAP - ROW_G.ring;
+/// o anel do grande: o alto dele a 13 pt da linha embaixo do título
+const RING_G: Ring = Ring { cx: 80.0, cy: 114.0, r: 52.0, w: 10.0 };
 /// a margem de dentro do cartão médio e do grande (a de todos os widgets)
 const INSET: f32 = super::CARD_PAD;
 /// no grande, a linha embaixo do rótulo (quanto falta ou de onde vem a energia)
@@ -150,12 +147,45 @@ fn g_opening(ring: Ring) -> (f32, f32) {
     (ring.cx, ring.cy + ring.r * std::f32::consts::FRAC_1_SQRT_2)
 }
 
-/// Como desenhar uma linha da lista: com o ícone num quadradinho de vidro deste tamanho, ou solto.
-#[derive(Clone, Copy)]
-enum Row {
-    Tile(f32),
-    Inline,
+/// Uma linha da lista, como no Baterias do macOS: o anel da carga (de diâmetro `ring`) com o ícone
+/// do aparelho dentro, o nome e a carga à direita, em letra de tamanho `size`, tudo centrado na
+/// altura do anel.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Row {
+    ring: f32,
+    size: f32,
 }
+
+/// a espessura do anel da linha e o tamanho do ícone dentro dele, em relação ao diâmetro
+const ROW_RING_W: f32 = 0.11;
+const ROW_GLYPH: f32 = 0.5;
+/// o espaço entre o anel da linha e o nome
+const ROW_NAME_GAP: f32 = 10.0;
+/// as linhas do médio (ao lado do anel do notebook), as do grande e as do médio de um PC de mesa
+/// (embaixo do título, mais apertadas)
+const ROW_M: Row = Row { ring: 26.0, size: 11.5 };
+const ROW_G: Row = Row { ring: 26.0, size: 12.5 };
+const ROW_DESK_M: Row = Row { ring: 22.0, size: 12.0 };
+
+/// médio: onde começa a lista, à direita do fio que a separa do anel
+const M_LIST_X: f32 = 148.0;
+/// médio: o meio da pílula do tempo, embaixo do anel (a pílula termina na margem de baixo)
+const M_PILL_Y: f32 = MEDIUM_H - INSET - M_PILL_H / 2.0;
+const M_PILL_H: f32 = 24.0;
+/// grande: as linhas da saúde, ao lado do anel (do alto do anel para baixo)
+const G_STATS_Y: f32 = RING_G.cy - RING_G.r - RING_G.w / 2.0;
+const G_STAT_H: f32 = 30.0;
+/// grande: a linha embaixo do anel (na abertura dele)
+const G_STATUS_Y: f32 = RING_G.cy + 50.0;
+/// grande: o título do gráfico (o meio dele) e o gráfico, de cima a baixo
+const G_CHART_TITLE_Y: f32 = 202.0;
+const G_CHART: (f32, f32) = (218.0, 258.0);
+/// grande: o espaço de uma linha da lista à seguinte
+const G_ROW_GAP: f32 = 32.0;
+/// um PC de mesa: onde começa a lista do médio e a do grande, e o espaço entre as linhas do grande
+const DESK_M_ROWS_Y: f32 = 38.0;
+const DESK_G_ROWS_Y: f32 = 56.0;
+const DESK_G_ROW_GAP: f32 = 30.0;
 
 /// Um lugar do pequeno: o notebook, um aparelho ou vazio.
 #[derive(Clone, Copy)]
@@ -831,11 +861,10 @@ impl Battery {
         self.changes.iter().find(|c| c.name == name && ms_since(c.since) < DEVICE_MS).map(|c| (c.arriving, ms_since(c.since)))
     }
 
-    /// Uma linha da lista: o ícone, o nome, a porcentagem e a barra de carga, de `x` a `x + w`,
-    /// a partir de `top`. `Row::Tile`: o ícone num quadradinho de vidro e a barra embaixo do nome
-    /// e da porcentagem, de ponta a ponta; `Row::Inline`: o ícone solto, e a porcentagem numa
-    /// coluna à direita.
-    fn draw_row(&self, c: &mut Canvas, d: &Device, x: f32, top: f32, w: f32, style: Row) {
+    /// Uma linha da lista, de `x` a `x + w` a partir de `top` (veja `Row`): o anel da carga com o
+    /// ícone, o nome e a carga. Chegando, a linha entra da direita e o anel enche; saindo, esvazia
+    /// e apaga; desconectado, fica apagada, com o anel vazio.
+    fn draw_row(&self, c: &mut Canvas, d: &Device, x: f32, top: f32, w: f32, row: Row) {
         let change = self.change_of(&d.name).map(|(a, ms)| (a, ease_out(ms / ROW_MS)));
         let (mut alpha, mut fill, mut dx) = (if d.connected { 1.0 } else { 0.4 }, 1.0, 0.0);
         match change {
@@ -863,50 +892,43 @@ impl Battery {
             _ => "—".into(),
         };
         c.push_opacity(alpha);
-        // (onde ficam o nome e a barra, e o tamanho do texto)
-        let (nx, name_y, bar_y, size, bar_end) = match style {
-            Row::Tile(t) => {
-                let (radius, icon, stroke) = if t >= 24.0 { (8.0, 15.0, 1.7) } else { (7.0, 13.0, 1.8) };
-                c.fill_round_rect(x, top, x + t, top + t, radius, TILE);
-                c.stroke_round_rect(x, top, x + t, top + t, radius, TILE_LINE, 1.0);
-                vector::icon(c, icon_of(d.kind), x + t / 2.0, top + t / 2.0, icon, icon_col, stroke * 24.0 / icon);
-                let big = t >= 24.0;
-                (x + t + 10.0, top + if big { 1.0 } else { 0.0 }, top + if big { 20.0 } else { 18.0 }, if big { 11.5 } else { 12.0 }, x + w)
-            }
-            Row::Inline => {
-                vector::icon(c, icon_of(d.kind), x + 8.0, top + 7.0, 16.0, icon_col, 1.6);
-                (x + 26.0, top, top + 18.0, 12.0, x + w - 50.0)
-            }
-        };
-        let vw = if d.connected {
-            c.text(x + w, name_y, &value, VALUE, size, if low { LOW } else { FG }, Anchor::RA, None)
-        } else if c.text_width(&d.name, TEXT, size) + 8.0 + c.text_width(&value, TEXT, size - 1.0) <= x + w - nx {
-            c.text(x + w, name_y + 1.0, &value, TEXT, size - 1.0, SUB, Anchor::RA, None)
-        } else {
-            0.0 // sem espaço (no médio): a linha apagada já diz, e o nome fica inteiro
-        };
-        let name_end = if matches!(style, Row::Tile(_)) { x + w - vw - 8.0 } else { x + w - 50.0 };
-        let name = short_name(c, &d.name, size, name_end - nx);
-        c.text(nx, name_y, &name, TEXT, size, FG, Anchor::LA, Some(name_end - nx));
-        c.fill_round_rect(nx, bar_y, bar_end, bar_y + 3.0, 1.5, TRACK);
+        // o anel da carga com o ícone no meio
+        let (cx, cy) = (x + row.ring / 2.0, top + row.ring / 2.0);
+        let stroke = row.ring * ROW_RING_W;
+        let radius = (row.ring - stroke) / 2.0;
+        c.arc(cx, cy, radius, START, START + SWEEP, MINI_TRACK, stroke);
         if let Some(l) = level {
             let frac = (l as f32).max(3.0) / 100.0 * fill;
             if frac > 0.0 {
-                c.fill_round_rect(nx, bar_y, nx + ((bar_end - nx) * frac).max(3.0), bar_y + 3.0, 1.5, level_color(l as f32));
+                c.arc(cx, cy, radius, START, START + SWEEP * frac, level_color(l as f32), stroke);
             }
         }
+        vector::glyph(c, icon_of(d.kind), cx, cy, row.ring * ROW_GLYPH, icon_col);
+        // o nome e a carga, na altura do meio do anel
+        let nx = x + row.ring + ROW_NAME_GAP;
+        let vw = if d.connected {
+            c.text(x + w, cy, &value, VALUE, row.size, if low { LOW } else { FG }, Anchor::RM, None)
+        } else if c.text_width(&d.name, TEXT, row.size) + 8.0 + c.text_width(&value, TEXT, row.size - 1.0) <= x + w - nx {
+            c.text(x + w, cy, &value, TEXT, row.size - 1.0, SUB, Anchor::RM, None)
+        } else {
+            0.0 // sem espaço (no médio): a linha apagada já diz, e o nome fica inteiro
+        };
+        let name_end = x + w - vw - 8.0;
+        let name = short_name(c, &d.name, row.size, name_end - nx);
+        c.text(nx, cy, &name, TEXT, row.size, FG, Anchor::LM, Some(name_end - nx));
         c.pop_clip();
     }
 
     /// A lista de aparelhos, uma linha a cada `gap`, até caber `max`.
-    fn draw_rows(&self, c: &mut Canvas, x: f32, y: f32, w: f32, gap: f32, max: usize, style: Row) {
+    fn draw_rows(&self, c: &mut Canvas, x: f32, y: f32, w: f32, gap: f32, max: usize, row: Row) {
         for (i, d) in self.devices.iter().take(max).enumerate() {
-            self.draw_row(c, d, x, y + i as f32 * gap, w, style);
+            self.draw_row(c, d, x, y + i as f32 * gap, w, row);
         }
     }
+
     /// Nenhum aparelho para mostrar: o ícone e duas linhas, centradas em `x`.
     fn draw_no_devices(&self, c: &mut Canvas, x: f32, y: f32, w: f32) {
-        vector::icon(c, vector::DEVICE, x, y, 20.0, MUTED, 1.6);
+        vector::glyph(c, vector::Glyph::Battery, x, y, 22.0, MUTED);
         c.text(x, y + 18.0, "Nenhum dispositivo", BOLD, 12.0, FG, Anchor::MA, Some(w));
         for (i, line) in c.wrap("Fones, mouses e teclados Bluetooth aparecem aqui", TEXT, 10.5, w, 2).iter().enumerate() {
             c.text(x, y + 36.0 + 14.0 * i as f32, line, TEXT, 10.5, SUB, Anchor::MA, None);
@@ -967,7 +989,7 @@ impl Battery {
                     }
                     match self.badge() {
                         Some((shape, scale, alpha)) => vector::icon(c, shape, cx, cy, MINI_ICON_SIZE * scale, OK.alpha(alpha), if shape == vector::CHECK { 2.6 } else { 0.0 }),
-                        None => vector::icon(c, vector::LAPTOP, cx, cy, MINI_ICON_SIZE, if low { LOW } else { MINI_ICON }, 2.4),
+                        None => vector::glyph(c, vector::Glyph::Laptop, cx, cy, MINI_ICON_SIZE, if low { LOW } else { MINI_ICON }),
                     }
                     // a do notebook rola como a porcentagem grande
                     let (before, roll) = self.rolled(|r| &r.percent);
@@ -1017,7 +1039,7 @@ impl Battery {
             c.arc(cx, cy, MINI_R, START, START + SWEEP * level * arc / 100.0, color, MINI_W);
         }
         if icon_a > 0.01 {
-            vector::icon(c, icon_of(d.kind), cx, cy, MINI_ICON_SIZE * icon_k, fade(if low { LOW } else { MINI_ICON }, icon_a), 2.4);
+            vector::glyph(c, icon_of(d.kind), cx, cy, MINI_ICON_SIZE * icon_k, fade(if low { LOW } else { MINI_ICON }, icon_a));
         }
         if num_a > 0.01 {
             let label = d.level.map_or("—".into(), |l| format!("{l}%"));
@@ -1106,19 +1128,21 @@ impl Battery {
 
     fn draw_medium(&self, c: &mut Canvas) {
         if self.power.is_none() {
-            // um PC de mesa: só os aparelhos
-            c.text(INSET, 16.0, "Dispositivos", BOLD, 12.5, FG, Anchor::LA, None);
+            // um PC de mesa: só os aparelhos, embaixo do título (como nos outros widgets)
+            super::draw_label(c, INSET, super::LABEL_Y, "Dispositivos");
             let n = self.devices.iter().filter(|d| d.connected).count();
             let count = match n {
                 0 => String::new(),
                 1 => "1 conectado".into(),
                 n => format!("{n} conectados"),
             };
-            c.text(WIDE - INSET, 17.5, &count, TEXT, 10.5, SUB, Anchor::RA, None);
+            c.text(WIDE - INSET, super::LABEL_Y, &count, TEXT, 11.0, SUB, Anchor::RA, None);
             if self.devices.is_empty() {
-                self.draw_no_devices(c, WIDE / 2.0, 66.0, WIDE - 2.0 * INSET);
+                self.draw_no_devices(c, WIDE / 2.0, 60.0, WIDE - 2.0 * INSET);
             } else {
-                self.draw_rows(c, INSET, 44.0, WIDE - 2.0 * INSET, 25.0, 4, Row::Inline);
+                // quatro linhas, a última terminando na margem de baixo
+                let gap = (MEDIUM_H - INSET - DESK_M_ROWS_Y - ROW_DESK_M.ring) / 3.0;
+                self.draw_rows(c, INSET, DESK_M_ROWS_Y, WIDE - 2.0 * INSET, gap, 4, ROW_DESK_M);
             }
             return;
         }
@@ -1126,12 +1150,16 @@ impl Battery {
         self.draw_ring(c, RING_M);
         self.draw_percent(c, RING_M.cx, RING_M.cy, PERCENT_M, inner_width(RING_M));
         let (before, t) = self.rolled(|r| &r.status);
-        self.draw_pill(c, Some(RING_M.cx), 0.0, 122.0, 24.0, &self.status_line(), before, t, false);
-        c.fill_round_rect(134.0, 22.0, 135.0, 132.0, 0.0, RULE);
+        self.draw_pill(c, Some(RING_M.cx), 0.0, M_PILL_Y, M_PILL_H, &self.status_line(), before, t, false);
+        // o fio entre o anel e a lista, mais curto que o cartão
+        let rule_x = M_LIST_X - 14.0;
+        c.fill_round_rect(rule_x, 24.0, rule_x + 1.0, MEDIUM_H - 24.0, 0.0, RULE);
         if self.devices.is_empty() {
-            self.draw_no_devices(c, 225.0, 44.0, 150.0);
+            self.draw_no_devices(c, (M_LIST_X + WIDE - INSET) / 2.0, 44.0, WIDE - INSET - M_LIST_X);
         } else {
-            self.draw_rows(c, 148.0, 15.0, WIDE - INSET - 148.0, 32.0, 4, Row::Tile(26.0));
+            // quatro linhas, da margem de cima à de baixo
+            let gap = (MEDIUM_H - 2.0 * INSET - ROW_M.ring) / 3.0;
+            self.draw_rows(c, M_LIST_X, INSET, WIDE - INSET - M_LIST_X, gap, 4, ROW_M);
         }
     }
 
@@ -1144,7 +1172,9 @@ impl Battery {
             if self.devices.is_empty() {
                 self.draw_no_devices(c, WIDE / 2.0, 200.0, WIDE - 2.0 * INSET);
             } else {
-                self.draw_rows(c, INSET, 70.0, WIDE - 2.0 * INSET, 26.0, 14, Row::Tile(22.0));
+                // as linhas que cabem até a margem de baixo
+                let fits = ((LARGE_H - INSET - DESK_G_ROWS_Y - ROW_G.ring) / DESK_G_ROW_GAP).floor() as usize + 1;
+                self.draw_rows(c, INSET, DESK_G_ROWS_Y, WIDE - 2.0 * INSET, DESK_G_ROW_GAP, fits, ROW_G);
             }
             return;
         };
@@ -1157,9 +1187,9 @@ impl Battery {
         let (ox, oy) = g_opening(RING_G);
         match self.badge() {
             Some((d, scale, alpha)) => vector::icon(c, d, ox, oy, 16.0 * scale, OK.alpha(alpha), if d == vector::CHECK { 2.6 } else { 0.0 }),
-            None => vector::icon(c, vector::LAPTOP, ox, oy, 16.0, if p.percent < 15.0 { LOW_TEXT } else { Rgba(255, 255, 255, 204) }, 2.4),
+            None => vector::glyph(c, vector::Glyph::Laptop, ox, oy, 17.0, if p.percent < 15.0 { LOW_TEXT } else { Rgba(255, 255, 255, 204) }),
         }
-        self.draw_status(c, RING_G.cx, 176.0, 11.5, 140.0, true);
+        self.draw_status(c, RING_G.cx, G_STATUS_Y, 11.5, 140.0, true);
         // ao lado do anel: saúde, ciclos e o dia
         let (today, longest) = self.day_stats();
         let stats = [
@@ -1170,26 +1200,25 @@ impl Battery {
         ];
         let (sx0, sx1) = (160.0, WIDE - INSET);
         for (i, (k, v)) in stats.iter().enumerate() {
-            let top = 68.0 + i as f32 * 30.0;
-            c.text(sx0, top + 15.0, k, TEXT, 11.5, SUB, Anchor::LM, None);
-            c.text(sx1, top + 15.0, v, VALUE, 13.0, FG, Anchor::RM, None);
+            let top = G_STATS_Y + i as f32 * G_STAT_H;
+            c.text(sx0, top + G_STAT_H / 2.0, k, TEXT, 11.5, SUB, Anchor::LM, None);
+            c.text(sx1, top + G_STAT_H / 2.0, v, VALUE, 13.0, FG, Anchor::RM, None);
             if i < 3 {
-                c.fill_round_rect(sx0, top + 29.0, sx1, top + 30.0, 0.0, RULE);
+                c.fill_round_rect(sx0, top + G_STAT_H - 1.0, sx1, top + G_STAT_H, 0.0, RULE);
             }
         }
-        // o gráfico num painel de vidro mais claro
-        c.fill_round_rect(10.0, 196.0, WIDE - 10.0, 300.0, 18.0, PANEL);
-        c.stroke_round_rect(10.0, 196.0, WIDE - 10.0, 300.0, 18.0, PANEL_LINE, 1.0);
-        c.text(20.0, 214.0, "Últimas 24 horas", BOLD, 12.0, FG, Anchor::LM, None);
-        let lw = c.text(WIDE - 20.0, 214.0, "na tomada", TEXT, 10.5, LEGEND, Anchor::RM, None);
-        let lx = WIDE - 20.0 - lw - 6.0 - 9.0;
-        c.fill_round_rect(lx, 209.5, lx + 9.0, 218.5, 3.0, OK.alpha(0.30));
-        c.stroke_round_rect(lx, 209.5, lx + 9.0, 218.5, 3.0, OK.alpha(0.55), 1.0);
-        self.draw_chart(c, 20.0, 230.0, WIDE - 20.0, 270.0);
+        // o gráfico, solto no vidro e nas margens de todo o resto (o painel em volta dele ficava
+        // mais largo que as margens e era um vidro dentro do vidro)
+        c.text(INSET, G_CHART_TITLE_Y, "Últimas 24 horas", BOLD, 12.0, FG, Anchor::LM, None);
+        let lw = c.text(WIDE - INSET, G_CHART_TITLE_Y, "na tomada", TEXT, 10.5, LEGEND, Anchor::RM, None);
+        let lx = WIDE - INSET - lw - 6.0 - 9.0;
+        c.fill_round_rect(lx, G_CHART_TITLE_Y - 4.5, lx + 9.0, G_CHART_TITLE_Y + 4.5, 3.0, OK.alpha(0.30));
+        c.stroke_round_rect(lx, G_CHART_TITLE_Y - 4.5, lx + 9.0, G_CHART_TITLE_Y + 4.5, 3.0, OK.alpha(0.55), 1.0);
+        self.draw_chart(c, INSET, G_CHART.0, WIDE - INSET, G_CHART.1);
         if self.devices.is_empty() {
             self.draw_no_devices(c, WIDE / 2.0, G_ROWS_Y + 22.0, WIDE - 2.0 * INSET);
         } else {
-            self.draw_rows(c, INSET, G_ROWS_Y, WIDE - 2.0 * INSET, 26.0, 4, Row::Tile(22.0));
+            self.draw_rows(c, INSET, G_ROWS_Y, WIDE - 2.0 * INSET, G_ROW_GAP, 4, ROW_G);
         }
     }
 
@@ -1524,20 +1553,21 @@ fn fit_size(c: &Canvas, text: &str, size: f32, max_w: f32) -> f32 {
     fitted
 }
 
-/// O tom apagado dos rótulos do gráfico.
-const FAINT_TEXT: Rgba = Rgba(255, 255, 255, 115);
+/// O tom apagado dos rótulos do gráfico (55%: com 45%, as horas sumiam no vidro claro).
+const FAINT_TEXT: Rgba = Rgba(255, 255, 255, 140);
 
 /// O ícone de cada tipo de aparelho.
-fn icon_of(kind: DevKind) -> &'static str {
+fn icon_of(kind: DevKind) -> vector::Glyph {
+    use vector::Glyph;
     match kind {
-        DevKind::Headphones => vector::HEADPHONES,
-        DevKind::Speaker => vector::SPEAKER,
-        DevKind::Mouse => vector::MOUSE,
-        DevKind::Keyboard => vector::KEYBOARD,
-        DevKind::Gamepad => vector::GAMEPAD,
-        DevKind::Phone => vector::PHONE,
-        DevKind::Pen => vector::PEN,
-        DevKind::Other => vector::DEVICE,
+        DevKind::Headphones => Glyph::Headphones,
+        DevKind::Speaker => Glyph::Speaker,
+        DevKind::Mouse => Glyph::Mouse,
+        DevKind::Keyboard => Glyph::Keyboard,
+        DevKind::Gamepad => Glyph::Gamepad,
+        DevKind::Phone => Glyph::Phone,
+        DevKind::Pen => Glyph::Pen,
+        DevKind::Other => Glyph::Battery,
     }
 }
 
@@ -1669,9 +1699,9 @@ impl Kind for Battery {
         }
         let in_list = match (mode, self.power.is_some()) {
             (Mode::M, true) => x >= 130.0,
-            (Mode::M, false) => y >= 40.0,
+            (Mode::M, false) => y >= DESK_M_ROWS_Y - 4.0,
             (Mode::G, true) => y >= G_ROWS_Y - 8.0,
-            _ => y >= 64.0,
+            _ => y >= DESK_G_ROWS_Y - 6.0,
         };
         in_list.then_some(OPEN_BLUETOOTH)
     }
@@ -2494,8 +2524,12 @@ mod tests {
                 assert!(!touches || b.full_at.is_some(), "{mode:?}: encosta na borda");
             }
         }
-        // as linhas do grande cabem embaixo do gráfico
-        assert!(G_ROWS_Y + 4.0 + 3.0 * 25.0 + 21.0 <= super::super::LARGE_H - 16.0);
+        // as linhas do grande começam embaixo das horas do gráfico e terminam na margem de baixo
+        assert!(G_ROWS_Y >= G_CHART.1 + 6.0 + 12.0 + 12.0, "a lista encosta no gráfico: {G_ROWS_Y}");
+        assert_eq!(G_ROWS_Y + 3.0 * G_ROW_GAP + ROW_G.ring, LARGE_H - INSET);
+        // e o anel do médio e a pílula embaixo dele, nas margens de cima e de baixo
+        assert_eq!(RING_M.cy - RING_M.r - RING_M.w / 2.0, INSET);
+        assert_eq!(M_PILL_Y + M_PILL_H / 2.0, MEDIUM_H - INSET);
     }
 }
 
