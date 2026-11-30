@@ -13,16 +13,7 @@ use crate::ui::theme::Rgba;
 /// Um pedaço do caminho: os pontos e se ele fecha.
 pub type Part = (Vec<(f32, f32)>, bool);
 
-// ---------- os ícones (grade de 24, traço de 1,6) ----------
-pub const LAPTOP: &str = "M5 5.5h14a1.5 1.5 0 0 1 1.5 1.5v8.5h-17V7A1.5 1.5 0 0 1 5 5.5zM2 15.5h20l-.6 1.7a1.8 1.8 0 0 1-1.7 1.3H4.3a1.8 1.8 0 0 1-1.7-1.3zM10.5 15.5l.4 1h2.2l.4-1";
-pub const KEYBOARD: &str = "M4 6h16a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2zM6 9.6h.01M9 9.6h.01M12 9.6h.01M15 9.6h.01M18 9.6h.01M7.5 12.3h.01M10.5 12.3h.01M13.5 12.3h.01M16.5 12.3h.01M8.5 15h7";
-pub const MOUSE: &str = "M12 2.75a6.25 6.25 0 0 1 6.25 6.25v6a6.25 6.25 0 0 1-12.5 0V9A6.25 6.25 0 0 1 12 2.75zM12 6.5v2.75M5.75 11.25h12.5";
-pub const HEADPHONES: &str = "M4 15.5V12a8 8 0 0 1 16 0v3.5M5.5 14H7a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1H5.5A1.5 1.5 0 0 1 4 18.5v-3A1.5 1.5 0 0 1 5.5 14zM18.5 14H17a1 1 0 0 0-1 1v4a1 1 0 0 0 1 1h1.5a1.5 1.5 0 0 0 1.5-1.5v-3a1.5 1.5 0 0 0-1.5-1.5z";
-pub const GAMEPAD: &str = "M7.6 6.5h8.8a4.3 4.3 0 0 1 4.2 3.5l1 5.3a2.5 2.5 0 0 1-4.3 2.2l-1.9-2h-6.8l-1.9 2a2.5 2.5 0 0 1-4.3-2.2l1-5.3a4.3 4.3 0 0 1 4.2-3.5zM8 9.6v3M6.5 11.1h3M15.6 10.3h.01M17.6 12h.01";
-pub const SPEAKER: &str = "M7 3h10a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM12 7h.01M15.5 14.5a3.5 3.5 0 0 1-7 0a3.5 3.5 0 0 1 7 0z";
-pub const PHONE: &str = "M8 2.75h8a2 2 0 0 1 2 2v14.5a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V4.75a2 2 0 0 1 2-2zM10.5 18h3";
-pub const PEN: &str = "M15.5 4.5l4 4L9 19l-5 1 1-5zM13.5 6.5l4 4";
-pub const DEVICE: &str = "M9 3.5h6a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2v-13a2 2 0 0 1 2-2zM10.5 3.5v-1h3v1";
+// ---------- os ícones de traço (grade de 24) ----------
 /// o raio da carga (preenchido)
 pub const BOLT: &str = "M13.4 2.3 5.3 13.2a.7.7 0 0 0 .6 1.1h4.9l-1.1 7a.5.5 0 0 0 .9.4l8.1-10.9a.7.7 0 0 0-.6-1.1h-4.9l1.1-7a.5.5 0 0 0-.9-.4z";
 /// o ✓ da carga completa
@@ -30,6 +21,169 @@ pub const CHECK: &str = "M5 12.5l4.5 4.5L19 7.5";
 
 thread_local! {
     static CACHE: RefCell<HashMap<&'static str, Rc<Vec<Part>>>> = RefCell::new(HashMap::new());
+    static GLYPHS: RefCell<HashMap<Glyph, Rc<Built>>> = RefCell::new(HashMap::new());
+}
+
+// ---------- os ícones preenchidos (como os SF Symbols do macOS) ----------
+//
+// Os aparelhos da bateria, desenhados como os símbolos do macOS: formas cheias, de cantos
+// redondos, com os detalhes vazados (as teclas, a roda do mouse, os botões do controle) em vez de
+// contornos finos. Cada um é uma forma preenchida pela regra par-ímpar (um contorno dentro de
+// outro vira furo) e, às vezes, um traço (o arco do fone).
+
+/// Um ícone preenchido de aparelho.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Glyph {
+    Laptop,
+    Keyboard,
+    Mouse,
+    Headphones,
+    Gamepad,
+    Speaker,
+    Phone,
+    Pen,
+    /// um aparelho que não se sabe o que é: uma bateria
+    Battery,
+}
+
+impl Glyph {
+    /// todos (para os testes e a folha de ícones da prévia)
+    #[cfg(test)]
+    pub const ALL: [Glyph; 9] = [Glyph::Laptop, Glyph::Keyboard, Glyph::Mouse, Glyph::Headphones, Glyph::Gamepad, Glyph::Speaker, Glyph::Phone, Glyph::Pen, Glyph::Battery];
+}
+
+/// O ícone pronto para desenhar, na grade de 24: os contornos preenchidos juntos (par-ímpar) e os
+/// traços, com a espessura deles.
+pub struct Built {
+    pub fill: Vec<Vec<(f32, f32)>>,
+    pub stroke: Vec<Part>,
+    pub stroke_w: f32,
+}
+
+/// Quantos pedacinhos em cada canto arredondado e no círculo inteiro (o bastante para ficarem
+/// lisos nos tamanhos dos ícones, de 11 a 20 pt).
+const CORNER_STEPS: usize = 6;
+const CIRCLE_STEPS: usize = 28;
+
+/// Um retângulo de cantos de raio `r`, de (x0, y0) a (x1, y1), em pontos ao longo da borda.
+fn round_rect(x0: f32, y0: f32, x1: f32, y1: f32, r: f32) -> Vec<(f32, f32)> {
+    let r = r.min((x1 - x0) / 2.0).min((y1 - y0) / 2.0);
+    // os centros dos cantos e o ângulo em que cada um começa (sentido horário, a partir do de cima
+    // à direita)
+    let corners = [(x1 - r, y0 + r, -90.0f32), (x1 - r, y1 - r, 0.0), (x0 + r, y1 - r, 90.0), (x0 + r, y0 + r, 180.0)];
+    let mut pts = Vec::with_capacity(4 * (CORNER_STEPS + 1));
+    for (cx, cy, from) in corners {
+        for step in 0..=CORNER_STEPS {
+            let angle = (from + 90.0 * step as f32 / CORNER_STEPS as f32).to_radians();
+            pts.push((cx + r * angle.cos(), cy + r * angle.sin()));
+        }
+    }
+    pts
+}
+
+/// Um círculo de centro (cx, cy) e raio `r`.
+fn circle(cx: f32, cy: f32, r: f32) -> Vec<(f32, f32)> {
+    (0..CIRCLE_STEPS).map(|step| step as f32 / CIRCLE_STEPS as f32 * std::f32::consts::TAU).map(|angle| (cx + r * angle.cos(), cy + r * angle.sin())).collect()
+}
+
+/// Uma cruz (o direcional do controle) de centro (cx, cy): braços de `arm` do centro até a ponta
+/// e de largura `2 * half`.
+fn cross(cx: f32, cy: f32, arm: f32, half: f32) -> Vec<(f32, f32)> {
+    [(-half, -arm), (half, -arm), (half, -half), (arm, -half), (arm, half), (half, half), (half, arm), (-half, arm), (-half, half), (-arm, half), (-arm, -half), (-half, -half)]
+        .iter()
+        .map(|&(dx, dy)| (cx + dx, cy + dy))
+        .collect()
+}
+
+/// O arco do fone, por cima da cabeça (em traço).
+const HEADPHONE_BAND: &str = "M4.6 15V12.2a7.4 7.4 0 0 1 14.8 0V15";
+
+/// O corpo do controle (o contorno do SVG, cheio).
+const GAMEPAD_BODY: &str = "M7.4 6.2h9.2a4.4 4.4 0 0 1 4.3 3.6l1.05 5.6a2.6 2.6 0 0 1-4.45 2.3l-2-2.1h-7l-2 2.1a2.6 2.6 0 0 1-4.45-2.3l1.05-5.6a4.4 4.4 0 0 1 4.3-3.6z";
+
+/// A caneta deitada (a ponta na origem, apontando para a esquerda): a ponta em cone até `PEN_CONE`
+/// e o corpo, de meia largura `PEN_HALF`, até `PEN_LENGTH`, com o fim arredondado.
+const PEN_CONE: f32 = 4.6;
+const PEN_HALF: f32 = 1.75;
+const PEN_LENGTH: f32 = 22.0;
+
+/// A caneta na diagonal, com a ponta embaixo à esquerda (como a `applepencil`): a de pé, girada.
+fn pen() -> Vec<(f32, f32)> {
+    let mut flat = vec![(0.0, 0.0), (PEN_CONE, -PEN_HALF)];
+    // o fim arredondado: meia volta de cima para baixo
+    let end = PEN_LENGTH - PEN_HALF;
+    for step in 0..=CORNER_STEPS * 2 {
+        let angle = (-90.0 + 180.0 * step as f32 / (CORNER_STEPS * 2) as f32).to_radians();
+        flat.push((end + PEN_HALF * angle.cos(), PEN_HALF * angle.sin()));
+    }
+    flat.push((PEN_CONE, PEN_HALF));
+    // gira 45° (a ponta vai para baixo à esquerda) e centra na grade
+    let (cos, sin) = (std::f32::consts::FRAC_1_SQRT_2, -std::f32::consts::FRAC_1_SQRT_2);
+    let mid = PEN_LENGTH / 2.0;
+    flat.iter().map(|&(x, y)| (12.0 + (x - mid) * cos - y * sin, 12.0 + (x - mid) * sin + y * cos)).collect()
+}
+
+/// Monta o ícone na grade de 24.
+fn build(glyph: Glyph) -> Built {
+    let mut stroke = Vec::new();
+    let mut stroke_w = 0.0;
+    let fill = match glyph {
+        // a tela (uma moldura) e a base, mais larga
+        Glyph::Laptop => vec![round_rect(4.0, 4.6, 20.0, 15.6, 1.8), round_rect(5.7, 6.3, 18.3, 13.9, 0.5), round_rect(1.4, 16.6, 22.6, 18.8, 1.1)],
+        // o corpo com as teclas vazadas: duas fileiras e a barra de espaço
+        Glyph::Keyboard => {
+            let mut parts = vec![round_rect(1.4, 5.8, 22.6, 18.2, 2.6)];
+            let (key, gap) = (2.0, 1.4);
+            for (count, y) in [(5, 8.3), (4, 11.5)] {
+                let width = count as f32 * key + (count - 1) as f32 * gap;
+                let x0 = 12.0 - width / 2.0;
+                for i in 0..count {
+                    let x = x0 + i as f32 * (key + gap);
+                    parts.push(round_rect(x, y, x + key, y + key, 0.5));
+                }
+            }
+            parts.push(round_rect(7.6, 14.7, 16.4, 16.2, 0.75));
+            parts
+        }
+        // o corpo em cápsula com a roda vazada
+        Glyph::Mouse => vec![round_rect(6.4, 2.4, 17.6, 21.6, 5.6), round_rect(11.1, 5.4, 12.9, 9.9, 0.9)],
+        // as conchas cheias e o arco em traço
+        Glyph::Headphones => {
+            stroke = parse(HEADPHONE_BAND);
+            stroke_w = 1.9;
+            vec![round_rect(3.0, 13.0, 8.4, 21.2, 1.8), round_rect(15.6, 13.0, 21.0, 21.2, 1.8)]
+        }
+        // o corpo com o direcional e os dois botões vazados
+        Glyph::Gamepad => {
+            let body = parse(GAMEPAD_BODY).into_iter().map(|(pts, _)| pts).next().unwrap_or_default();
+            vec![body, cross(7.7, 11.0, 2.3, 0.75), circle(16.0, 12.3, 1.05), circle(18.1, 10.1, 1.05)]
+        }
+        // o gabinete com o alto-falante grande (um anel) e o pequeno vazados
+        Glyph::Speaker => vec![round_rect(5.4, 1.8, 18.6, 22.2, 2.8), circle(12.0, 14.6, 4.0), circle(12.0, 14.6, 1.7), circle(12.0, 6.9, 1.5)],
+        // a moldura, a tela vazada e a ilha
+        Glyph::Phone => vec![round_rect(6.1, 1.6, 17.9, 22.4, 3.1), round_rect(7.6, 3.1, 16.4, 20.9, 1.7), round_rect(10.3, 4.3, 13.7, 5.6, 0.65)],
+        Glyph::Pen => vec![pen()],
+        // a pilha: a moldura, a carga dentro e o polo
+        Glyph::Battery => vec![round_rect(1.8, 7.6, 19.4, 16.4, 2.7), round_rect(3.4, 9.2, 17.8, 14.8, 1.4), round_rect(4.8, 10.6, 13.2, 13.4, 0.7), round_rect(20.2, 10.2, 22.0, 13.8, 0.9)],
+    };
+    Built { fill, stroke, stroke_w }
+}
+
+/// O ícone pronto (montado na primeira vez e guardado).
+pub fn built(glyph: Glyph) -> Rc<Built> {
+    GLYPHS.with(|cache| cache.borrow_mut().entry(glyph).or_insert_with(|| Rc::new(build(glyph))).clone())
+}
+
+/// Um ícone preenchido de `size` centrado em (cx, cy).
+pub fn glyph(c: &mut Canvas, glyph: Glyph, cx: f32, cy: f32, size: f32, color: Rgba) {
+    let unit = size / 24.0;
+    let place = |pts: &[(f32, f32)]| -> Vec<(f32, f32)> { pts.iter().map(|&(x, y)| (cx + (x - 12.0) * unit, cy + (y - 12.0) * unit)).collect() };
+    let shape = built(glyph);
+    let fill: Vec<Vec<(f32, f32)>> = shape.fill.iter().map(|pts| place(pts)).collect();
+    c.fill_shape(&fill, Fill::Solid(color));
+    for (pts, closed) in &shape.stroke {
+        c.line_with(&place(pts), Fill::Solid(color), shape.stroke_w * unit, *closed);
+    }
 }
 
 /// O caminho em linhas (guardado depois da primeira vez).
@@ -291,10 +445,28 @@ mod tests {
         }
     }
 
+    /// Os ícones preenchidos ficam dentro da grade de 24 (com 1 de folga em volta), centrados nela
+    /// (o meio da tinta a no máximo 1,5 do meio da grade) e ocupando boa parte dela (nenhum
+    /// sai pequeno perto dos outros); e o do controle tem o corpo e os três furos.
+    #[test]
+    fn glyphs_fill_the_grid_and_stay_inside() {
+        for glyph in Glyph::ALL {
+            let shape = build(glyph);
+            let pts: Vec<(f32, f32)> = shape.fill.iter().flatten().copied().chain(shape.stroke.iter().flat_map(|(pts, _)| pts.iter().copied())).collect();
+            let (x0, x1) = pts.iter().fold((f32::MAX, f32::MIN), |(lo, hi), p| (lo.min(p.0), hi.max(p.0)));
+            let (y0, y1) = pts.iter().fold((f32::MAX, f32::MIN), |(lo, hi), p| (lo.min(p.1), hi.max(p.1)));
+            assert!(x0 >= 1.0 && y0 >= 1.0 && x1 <= 23.0 && y1 <= 23.0, "{glyph:?}: {x0},{y0} a {x1},{y1}");
+            let (mx, my) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
+            assert!((mx - 12.0).abs() <= 1.5 && (my - 12.0).abs() <= 1.5, "{glyph:?}: o meio em {mx},{my}");
+            assert!((x1 - x0).max(y1 - y0) >= 15.0, "{glyph:?}: pequeno ({}×{})", x1 - x0, y1 - y0);
+        }
+        assert_eq!(build(Glyph::Gamepad).fill.len(), 4);
+    }
+
     /// Todos os ícones leem até o fim (nenhum comando que o leitor não conhece).
     #[test]
     fn every_icon_parses() {
-        for d in [LAPTOP, KEYBOARD, MOUSE, HEADPHONES, GAMEPAD, SPEAKER, PHONE, PEN, DEVICE, BOLT, CHECK] {
+        for d in [GAMEPAD_BODY, HEADPHONE_BAND, BOLT, CHECK] {
             let p = parse(d);
             assert!(!p.is_empty(), "{d}");
             for (pts, _) in p {

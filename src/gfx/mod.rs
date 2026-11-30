@@ -394,6 +394,8 @@ pub enum Op {
     Radial { cx: f32, cy: f32, rx: f32, ry: f32, stops: Vec<(f32, Rgba)> },
     /// linha (com espessura) ou polígono preenchido (sem)
     Path { pts: Vec<(f32, f32)>, fill: Fill, width: Option<f32>, closed: bool },
+    /// vários contornos preenchidos juntos, pela regra par-ímpar (os de dentro viram furos)
+    Shape { parts: Vec<Vec<(f32, f32)>>, fill: Fill },
     Arc { cx: f32, cy: f32, r: f32, start: f32, end: f32, color: Rgba, width: f32 },
     Segments { segs: Vec<(f32, f32, f32, f32)>, color: Rgba, width: f32 },
     HLine { x0: f32, x1: f32, y: f32, color: Rgba },
@@ -827,6 +829,33 @@ impl Canvas {
                 sink.AddLine(v2(point.0 * s, point.1 * s));
             }
             sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+            let _ = sink.Close();
+            self.rt.FillGeometry(&path, &self.brush_of(fill), None);
+        })
+    }
+
+    /// Uma forma de vários contornos fechados pintada com `fill`, pela regra par-ímpar: um contorno
+    /// dentro de outro vira um furo (as teclas do teclado, a roda do mouse), como nos ícones
+    /// preenchidos do macOS (`vector::glyph`).
+    pub fn fill_shape(&mut self, parts: &[Vec<(f32, f32)>], fill: Fill) {
+        if self.recording(|| Op::Shape { parts: parts.to_vec(), fill }) {
+            return;
+        }
+        if parts.iter().all(|part| part.len() < 3) {
+            return;
+        }
+        let s = self.s;
+        with(|gfx| unsafe {
+            let path = gfx.d2d.CreatePathGeometry().expect("path");
+            let sink = path.Open().expect("sink");
+            sink.SetFillMode(D2D1_FILL_MODE_ALTERNATE);
+            for part in parts.iter().filter(|part| part.len() >= 3) {
+                sink.BeginFigure(v2(part[0].0 * s, part[0].1 * s), D2D1_FIGURE_BEGIN_FILLED);
+                for point in &part[1..] {
+                    sink.AddLine(v2(point.0 * s, point.1 * s));
+                }
+                sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+            }
             let _ = sink.Close();
             self.rt.FillGeometry(&path, &self.brush_of(fill), None);
         })
@@ -1492,6 +1521,7 @@ impl Canvas {
                 Some(width) => self.line_with(pts, *fill, *width, *closed),
                 None => self.polygon_with(pts, *fill),
             },
+            Op::Shape { parts, fill } => self.fill_shape(parts, *fill),
             &Op::Arc { cx, cy, r, start, end, color, width } => self.arc(cx, cy, r, start, end, color, width),
             Op::Segments { segs, color, width } => self.segments(segs, *color, *width),
             &Op::HLine { x0, x1, y, color } => self.hline_px(x0, x1, y, color),
