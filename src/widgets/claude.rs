@@ -1897,8 +1897,11 @@ impl Claude {
 mod tests {
     use super::*;
 
+    /// As opções dos testes: o tema de Natal desligado, para o resultado não depender do mês (em
+    /// dezembro ele liga sozinho, e o gorro mudava o desenho que os testes medem). Os testes do
+    /// Natal pedem "sempre" nas opções deles.
     fn cfg() -> serde_json::Value {
-        serde_json::json!({"claude": {}, "app": {}})
+        serde_json::json!({"claude": {"natal": "nunca"}, "app": {}})
     }
 
     /// A que distância (pontos) o retângulo `r` está do traço do anel com centro (gx, gy), raio

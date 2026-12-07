@@ -141,6 +141,12 @@ const MINI_LABEL_SIZE: f32 = 12.5;
 const MINI_LABEL_GAP: f32 = 4.0;
 /// o ícone no meio do anel do pequeno
 const MINI_ICON_SIZE: f32 = 19.0;
+/// o pequeno só com o notebook (nenhum aparelho conectado), como no Baterias do iPhone: um anel
+/// maior encostado nas margens de cima e da esquerda, com o ícone dentro, e a porcentagem grande
+/// embaixo, terminando na margem de baixo
+const RING_P: Ring = Ring { cx: CELL_X + 31.0, cy: CELL_X + 31.0, r: 28.0, w: 6.0 };
+const SOLO_ICON_SIZE: f32 = 26.0;
+const PERCENT_P: f32 = 46.0;
 
 /// O meio da abertura de baixo do anel (entre as duas pontas do arco): onde fica o ícone.
 fn g_opening(ring: Ring) -> (f32, f32) {
@@ -544,6 +550,14 @@ impl Battery {
         b
     }
 
+    /// Só o notebook, quase sem bateria (11%, fora da tomada).
+    #[cfg(test)]
+    pub fn sample_alone_low() -> Battery {
+        let mut b = Battery::sample_low();
+        b.devices.clear();
+        b
+    }
+
     /// Nem bateria nem aparelhos.
     #[cfg(test)]
     pub fn sample_nothing() -> Battery {
@@ -817,7 +831,14 @@ impl Battery {
         let size = fit_size(c, &text, size, max_w);
         let nw = c.text_width(&text, NUM, size);
         let x0 = super::optical_start(x, nw, SIGN_GAP + c.text_width("%", NUM, size * PCT));
-        let base = cy + DIGIT_H * size / 2.0;
+        self.draw_percent_from(c, x0, cy + DIGIT_H * size / 2.0, size);
+    }
+
+    /// A porcentagem grande começando em `x0`, com a linha de base em `base` (os dígitos que
+    /// mudaram rolando e o "%" menor e um pouco acima depois dela).
+    fn draw_percent_from(&self, c: &mut Canvas, x0: f32, base: f32, size: f32) {
+        let text = self.percent_text();
+        let nw = c.text_width(&text, NUM, size);
         let (before, t) = self.rolled(|r| &r.percent);
         draw_rolling(c, x0, base, &text, before, t, NUM, size, FG, Anchor::LS, None);
         c.text(x0 + nw + SIGN_GAP, base - 0.1 * size, "%", NUM, size * PCT, FG.alpha(0.7), Anchor::LS, None);
@@ -973,7 +994,32 @@ impl Battery {
         cy + MINI_OUT + MINI_LABEL_GAP + DIGIT_H * MINI_LABEL_SIZE
     }
 
+    /// O pequeno fica só com o notebook (sem a grade de quatro anéis)? Quando há bateria e nenhum
+    /// aparelho conectado (nem um saindo, no meio da animação): os três anéis vazios só ocupavam
+    /// lugar, e o do notebook ficava pequeno num canto.
+    fn solo(&self) -> bool {
+        self.power.is_some() && !self.small_cells().iter().any(|c| matches!(c, Spot::Dev(_)))
+    }
+
+    /// O pequeno só com o notebook, como no Baterias do iPhone: o anel no canto de cima, com o
+    /// notebook dentro (ou o raio, carregando; o ✓, cheia), e a porcentagem grande embaixo, à
+    /// esquerda, alinhada com o anel.
+    fn draw_solo(&self, c: &mut Canvas) {
+        self.draw_ring(c, RING_P);
+        let low = self.power.as_ref().is_some_and(|p| p.percent < LOW_AT as f32);
+        match self.badge() {
+            Some((shape, scale, alpha)) => vector::icon(c, shape, RING_P.cx, RING_P.cy, SOLO_ICON_SIZE * scale, OK.alpha(alpha), if shape == vector::CHECK { 3.0 } else { 0.0 }),
+            None => vector::glyph(c, vector::Glyph::Laptop, RING_P.cx, RING_P.cy, SOLO_ICON_SIZE, if low { LOW } else { MINI_ICON }),
+        }
+        let size = fit_size(c, &self.percent_text(), PERCENT_P, SMALL - 2.0 * CELL_X);
+        self.draw_percent_from(c, CELL_X, SMALL - CELL_X, size);
+    }
+
     fn draw_small(&self, c: &mut Canvas) {
+        if self.solo() {
+            self.draw_solo(c);
+            return;
+        }
         for (i, cell) in self.small_cells().into_iter().enumerate() {
             let (cx, cy) = Battery::cell_center(i);
             let label_y = Battery::cell_label_base(cy);
@@ -1327,7 +1373,7 @@ impl Battery {
     fn ring_of(&self, mode: Mode) -> Option<Ring> {
         self.power.as_ref()?;
         match mode {
-            Mode::P => None,
+            Mode::P => self.solo().then_some(RING_P),
             Mode::M => Some(RING_M),
             Mode::G => Some(RING_G),
         }
@@ -1688,6 +1734,10 @@ impl Kind for Battery {
                 return Some(OPEN_POWER);
             }
         }
+        if mode == Mode::P && self.solo() {
+            // só o notebook: o cartão todo abre a energia
+            return Some(OPEN_POWER);
+        }
         if mode == Mode::P {
             // o anel do notebook abre a energia; os outros (e os vazios), o Bluetooth
             let col = ((x - CELL_X) / CELL).floor().clamp(0.0, 1.0) as usize;
@@ -1708,7 +1758,7 @@ impl Kind for Battery {
 
     fn hot_rect(&self, x: f32, y: f32, mode: Mode, env: &Env) -> Option<Hot> {
         match self.hit(x, y, mode, env)? {
-            OPEN_POWER if mode == Mode::P => {
+            OPEN_POWER if mode == Mode::P && !self.solo() => {
                 let (cx, cy) = Battery::cell_center(0);
                 let reach = MINI_R + MINI_W + 2.0;
                 Some((cx - reach, cy - reach, cx + reach, cy + reach, reach))
@@ -2150,7 +2200,7 @@ mod tests {
         let env_cfg = json!({"bateria": {}, "app": {}});
         let env = Env { cfg: &env_cfg, key: "bateria" };
         let s = 2.0;
-        let rows: Vec<Battery> = vec![Battery::sample(), Battery::sample_charging(), Battery::sample_low(), Battery::sample_desktop(), Battery::sample_alone(), Battery::sample_nothing()];
+        let rows: Vec<Battery> = vec![Battery::sample(), Battery::sample_charging(), Battery::sample_low(), Battery::sample_desktop(), Battery::sample_alone(), Battery::sample_alone_low(), Battery::sample_nothing()];
         let (cw, ch) = (WIDE + SMALL + WIDE + 48.0, super::super::LARGE_H + 16.0);
         let frames = [0u64, 120, 250, 500, 900];
         let leaving = [0u64, 120, 240, 400];
@@ -2373,18 +2423,67 @@ mod tests {
         assert!(green_at(1500) > 60, "o arco não encheu");
     }
 
-    /// No pequeno, o anel do notebook abre a energia e os outros (mesmo vazios) o Bluetooth.
+    /// No pequeno, o anel do notebook abre a energia e os outros (mesmo vazios) o Bluetooth; só
+    /// com o notebook, o cartão todo abre a energia.
     #[test]
     fn small_rings_open_power_or_bluetooth() {
         let env_cfg = json!({"bateria": {}, "app": {}});
         let env = Env { cfg: &env_cfg, key: "bateria" };
-        let b = Battery::sample_alone();
+        let mut b = Battery::sample();
+        b.devices.truncate(1);
         let (x, y) = Battery::cell_center(0);
         assert_eq!(b.hit(x, y, Mode::P, &env), Some(OPEN_POWER));
         let (x, y) = Battery::cell_center(3);
         assert_eq!(b.hit(x, y, Mode::P, &env), Some(OPEN_BLUETOOTH));
         let (x, y) = Battery::cell_center(0);
         assert_eq!(Battery::sample_nothing().hit(x, y, Mode::P, &env), Some(OPEN_BLUETOOTH));
+        let alone = Battery::sample_alone();
+        for (x, y) in [(RING_P.cx, RING_P.cy), (SMALL - 20.0, SMALL - 20.0), Battery::cell_center(3)] {
+            assert_eq!(alone.hit(x, y, Mode::P, &env), Some(OPEN_POWER), "só o notebook, em ({x}, {y})");
+        }
+    }
+
+    /// Sem nenhum aparelho conectado, o pequeno mostra só o anel do notebook e a porcentagem (como
+    /// no Baterias do iPhone); com um aparelho conectado (ou saindo, no meio da animação), volta a
+    /// grade de quatro anéis.
+    #[test]
+    fn small_shows_only_the_laptop_with_no_devices() {
+        com();
+        assert!(Battery::sample_alone().solo());
+        assert!(Battery::sample_alone_low().solo());
+        assert!(!Battery::sample().solo(), "com aparelhos: a grade");
+        assert!(!Battery::sample_nothing().solo(), "sem bateria: a grade vazia");
+        // um aparelho conhecido mas desconectado não conta
+        let mut b = Battery::sample();
+        b.devices.iter_mut().for_each(|d| d.connected = false);
+        assert!(b.solo());
+        // um saindo agora ainda ocupa o lugar dele até a animação acabar
+        let mut leaving = Battery::sample_connecting(0);
+        leaving.devices[0].connected = false;
+        leaving.changes[0].arriving = false;
+        assert!(!leaving.solo());
+        assert_eq!(Battery::sample_alone().ring_of(Mode::P), Some(RING_P));
+        assert_eq!(Battery::sample().ring_of(Mode::P), None);
+
+        // o desenho: o arco do anel grande aceso (verde, 100%) e nada onde ficava o quarto anel
+        let env_cfg = json!({"bateria": {}, "app": {}});
+        let env = Env { cfg: &env_cfg, key: "bateria" };
+        let mut c = Canvas::new(SMALL as u32, SMALL as u32, 1.0);
+        Battery::sample_alone().draw(&mut c, Mode::P, &env);
+        let img = c.finish();
+        let px = |x: f32, y: f32| {
+            let i = ((y.round() as u32 * img.w + x.round() as u32) * 4) as usize;
+            [img.px[i], img.px[i + 1], img.px[i + 2], img.px[i + 3]]
+        };
+        let (x, y) = RING_P.at(50.0);
+        let arc = px(x, y);
+        assert!(arc[3] > 200 && arc[1] as i32 - arc[2] as i32 > 60, "o arco do notebook não está aceso: {arc:?}");
+        let (cx, cy) = Battery::cell_center(3);
+        let a = (START + SWEEP * 0.5).to_radians();
+        assert_eq!(px(cx + MINI_R * a.cos(), cy + MINI_R * a.sin())[3], 0, "sobrou um anel vazio");
+        // a porcentagem embaixo, à esquerda (algo desenhado entre o anel e a margem de baixo)
+        let ink = (RING_P.cy as u32 + 40..SMALL as u32 - 10).any(|y| (CELL_X as u32..70).any(|x| px(x as f32, y as f32)[3] > 200));
+        assert!(ink, "a porcentagem não apareceu");
     }
 
     /// Uma lista nova de dispositivos que chega do fio entra no próximo tick (sem esperar meio
