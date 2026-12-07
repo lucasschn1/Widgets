@@ -143,6 +143,7 @@ pub(crate) fn cases() -> Vec<(String, Box<dyn Kind>, Value)> {
     out.push(("bateria baixa".into(), Box::new(Battery::sample_low()), cfg.clone()));
     out.push(("bateria pc de mesa".into(), Box::new(Battery::sample_desktop()), cfg.clone()));
     out.push(("bateria só o notebook".into(), Box::new(Battery::sample_alone()), cfg.clone()));
+    out.push(("bateria só o notebook baixa".into(), Box::new(Battery::sample_alone_low()), cfg.clone()));
     out.push(("bateria sem nada".into(), Box::new(Battery::sample_nothing()), cfg.clone()));
     for alert in ["chuva", "trovoada", "frio"] {
         out.push((format!("tempo aviso {alert}"), Box::new(Tempo::sample_island(alert)), cfg.clone()));
