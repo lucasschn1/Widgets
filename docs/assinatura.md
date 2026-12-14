@@ -66,7 +66,8 @@ A variável `SIGNPATH_ORGANIZATION_ID` é o que liga a assinatura no workflow.
    [`.signpath/widgets-setup.xml`](../.signpath/widgets-setup.xml) (o nome continua conferido).
 2. Baixe o artefato gerado e confira: botão direito no `Widgets.exe` → Propriedades →
    Assinaturas Digitais, ou `Get-AuthenticodeSignature .\Widgets.exe` no PowerShell.
-3. A partir daí, cada tag `v*` gera um Release assinado, sempre com as duas aprovações.
+3. A partir daí, cada versão nova (o merge do PR do `dev\versao.ps1`, ou uma tag `v*` enviada à
+   mão) gera um Release assinado, sempre com as duas aprovações.
 
 Depois que as versões estiverem saindo assinadas, vale atualizar os textos que ainda falam da
 falta de assinatura: o aviso do SmartScreen no README e o corpo do Release em `release.yml`.

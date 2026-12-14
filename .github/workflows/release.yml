@@ -1,7 +1,16 @@
 # Gera o Widgets.exe, o .zip e o instalador numa máquina Windows do GitHub e publica no Release.
-# Para lançar uma versão: mude `version` no Cargo.toml, faça o commit e
-#   git tag v3.0.0 && git push origin v3.0.0
-# Também dá para rodar à mão (aba Actions > Release > Run workflow): gera os arquivos sem publicar.
+#
+# Para lançar uma versão: `powershell -File dev\versao.ps1 minor` (ou patch) abre o PR que sobe a
+# `version` do Cargo.toml; quando ele entra na main, este workflow vê que ainda não há a tag
+# v<versão>, roda os testes, gera os arquivos e publica o Release, que cria a tag no commit do
+# merge. Não há tag para lembrar: o merge do PR da versão é o lançamento.
+#
+# Também lança com uma tag enviada à mão (git tag v3.0.0 && git push origin v3.0.0), se ainda não
+# houver Release dela, e dá para rodar à mão (aba Actions > Release > Run workflow): gera os
+# arquivos sem publicar.
+#
+# A tag nasce aqui dentro (na publicação do Release), e não num workflow separado, porque uma tag
+# criada com o GITHUB_TOKEN não dispara outros workflows.
 #
 # Assinatura digital (SignPath Foundation): com a variável SIGNPATH_ORGANIZATION_ID e o segredo
 # SIGNPATH_API_TOKEN no repositório, o Widgets.exe e o instalador são enviados à SignPath e só
@@ -11,18 +20,74 @@ name: Release
 
 on:
   push:
+    # na main, só quando o Cargo.toml muda (é onde fica a versão); o filtro de pastas não vale
+    # para as tags
+    branches: [main]
+    paths: [Cargo.toml]
     tags: ["v*"]
   workflow_dispatch:
 
 permissions:
   contents: write
 
+# Um lançamento de cada vez, sem cancelar o que já começou (ele pode estar esperando a aprovação
+# da assinatura): o seguinte espera, e aí já encontra a tag que o anterior criou.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 env:
   # a assinatura está configurada? (variáveis do repositório: Settings > Secrets and variables > Actions)
   SIGN: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' }}
 
 jobs:
+  # Decide, numa máquina Linux (alguns segundos), se há o que lançar: na main, só se a versão do
+  # Cargo.toml ainda não tem tag (um PR que mexe nas dependências não lança nada); numa tag
+  # enviada à mão, só se ela bate com a versão e ainda não tem Release; à mão, sempre (sem
+  # publicar).
+  versao:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      lancar: ${{ steps.check.outputs.lancar }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: Cargo.toml
+          sparse-checkout-cone-mode: false
+
+      - name: Versão e se há o que lançar
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v=$(grep -m1 -E '^version\s*=' Cargo.toml | sed -E 's/.*"(.+)".*/\1/')
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "Versão no Cargo.toml: $v"
+          lancar=true
+          case "$GITHUB_EVENT_NAME:$GITHUB_REF_TYPE" in
+            push:branch)
+              if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v$v" --silent 2>/dev/null; then
+                echo "A tag v$v já existe: nada a lançar."
+                lancar=false
+              fi ;;
+            push:tag)
+              if [ "v$v" != "$GITHUB_REF_NAME" ]; then
+                echo "::error::A tag $GITHUB_REF_NAME não bate com version = $v (Cargo.toml)"
+                exit 1
+              fi
+              if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+                echo "O Release $GITHUB_REF_NAME já existe: nada a lançar."
+                lancar=false
+              fi ;;
+          esac
+          echo "lancar=$lancar" >> "$GITHUB_OUTPUT"
+          echo "Lançar: $lancar"
+
   build:
+    needs: versao
+    if: needs.versao.outputs.lancar == 'true'
     runs-on: windows-latest
     # cada pedido de assinatura espera a aprovação manual (até 1 hora cada)
     timeout-minutes: 150
@@ -34,15 +99,11 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
+      # (a versão lida e conferida no job `versao`)
       - name: Versão
         id: version
         shell: pwsh
-        run: |
-          $v = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"(.+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
-          "version=$v" >> $env:GITHUB_OUTPUT
-          if ($env:GITHUB_REF_TYPE -eq 'tag' -and "v$v" -ne $env:GITHUB_REF_NAME) {
-            throw "A tag $env:GITHUB_REF_NAME não bate com version = $v (Cargo.toml)"
-          }
+        run: '"version=${{ needs.versao.outputs.version }}" >> $env:GITHUB_OUTPUT'
 
       - name: Testes
         run: cargo test --release --locked
@@ -144,7 +205,7 @@ jobs:
           if ($sig.Status -ne 'Valid') { throw "Assinatura do instalador inválida: $($sig.Status)" }
 
       - name: Guarda os arquivos (execução manual)
-        if: github.ref_type != 'tag'
+        if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v4
         with:
           name: Widgets-${{ steps.version.outputs.version }}
@@ -152,10 +213,13 @@ jobs:
             dist/Widgets-win64.zip
             dist/Widgets-Setup.exe
 
+      # Na main, a tag ainda não existe: o Release a cria no commit deste push (o do merge).
       - name: Publica o Release
-        if: github.ref_type == 'tag'
+        if: github.event_name == 'push'
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: v${{ steps.version.outputs.version }}
+          target_commitish: ${{ github.sha }}
           name: Widgets ${{ steps.version.outputs.version }}
           generate_release_notes: true
           # o Widgets.exe solto é o que o botão "Atualizar" do app baixa (e confere pelo SHA-256
