@@ -797,12 +797,15 @@ autor em `build.rs`. Assim os seus usuários recebem as suas versões.
 
 ### Lançando uma versão
 
-1. Mude `version` no `Cargo.toml` numa branch e faça o PR (a `main` só recebe código por PR).
-2. Depois do merge, crie a tag na `main`: `git switch main`, `git pull`, `git tag v3.21.0` e
-   `git push origin v3.21.0`.
+1. Rode `powershell -File dev\versao.ps1 minor` (ou `patch` só com correções, ou a versão por
+   extenso, como `3.26.0`; `-Simular` mostra o que faria). Ele sobe a `version` do `Cargo.toml`
+   numa branch nova e abre o PR com o que entrou desde a última versão.
+2. Faça o merge do PR. Não há tag para criar: ao ver na `main` uma versão que ainda não tem
+   tag, o GitHub Actions roda os testes de novo, compila o `Widgets.exe`, gera o `.zip` e o
+   instalador e publica o Release, que cria a tag `v3.26.0` no commit do merge.
 
-O GitHub Actions roda os testes de novo, compila o `Widgets.exe`, gera o `.zip` e o instalador e
-publica o Release. Com a assinatura configurada, ele para duas vezes esperando você aprovar o
+(Uma tag enviada à mão, `git tag v3.26.0` e `git push origin v3.26.0`, também lança, se a versão
+ainda não tiver Release.) Com a assinatura configurada, ele para duas vezes esperando você aprovar o
 pedido na SignPath (o do `Widgets.exe` e o do instalador); veja
 [docs/assinatura.md](docs/assinatura.md). Quem já tem o app instalado recebe o aviso de
 atualização. Para gerar o `.zip` na sua máquina, rode `packaging\build.ps1`.

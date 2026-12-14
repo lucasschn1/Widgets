@@ -57,6 +57,9 @@ precisar rodar o app.
    bom. Aí: commit (mensagem no estilo `feat(widget): ...`), push da branch e PR com descrição.
    A `main` é protegida: o PR só entra com o check `testes` do GitHub Actions verde.
 6. Depois do merge, volte para a `main` atualizada e apague a branch local.
+7. **Lançar uma versão** é rodar `powershell -File dev\versao.ps1 minor` (ou `patch`), que abre
+   o PR da versão, e fazer o merge dele: o workflow Release cria a tag e publica sozinho. Depois
+   do merge de um PR com código, lembre o usuário de que ele ainda não saiu numa versão.
 
 Mudanças só de documentação (README, imagens) também vão por branch e PR, mas não disparam
 recompilação (o hook olha só `src`, `res`, `Cargo.*` e `build.rs`).
